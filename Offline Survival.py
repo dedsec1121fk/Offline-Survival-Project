@@ -2271,6 +2271,10 @@ vm.runInContext(knowledgeAtlas,box,{filename:'knowledge-atlas.js'});"""
   run(`lang='en';`);
 """
     source = source.replace(test_anchor, test_anchor + tests, 1)
+    # The Android adapter appends its readiness marker after the final boot call.
+    # Run the same isolated UI tests against either form of the atlas script.
+    atlas_loader = r"fs.readFileSync(path.join(ROOT,'web','knowledge-atlas.js'),'utf8')"
+    source = source.replace(atlas_loader, atlas_loader + r".replace(/\nwindow\.__dedsecSurvivalScriptsLoaded\s*=\s*true;\s*$/, '')", 1)
     return source
 
 
@@ -2855,6 +2859,22 @@ def _standalone_reader_test() -> int:
     return 0 if passed == len(checks) else 1
 
 
+def _repository_json_files() -> list[Path]:
+    """Recognize the launcher's version manifest separately from knowledge files."""
+    paths = sorted(PROJECT_ROOT.rglob("*.json"))
+    manifest = PROJECT_ROOT / ".dedsec-source.json"
+    if manifest in paths:
+        try:
+            data = json.loads(manifest.read_text(encoding="utf-8"))
+            if (isinstance(data, dict) and set(data) == {"revision", "databaseBlob", "scriptBlob"}
+                    and all(isinstance(value, str) and re.fullmatch(r"[0-9a-f]{40}", value)
+                            for value in data.values())):
+                paths.remove(manifest)
+        except (OSError, ValueError):
+            pass
+    return paths
+
+
 def integrated_self_test() -> int:
     """Structural release gate for the single-script distribution."""
     results: list[tuple[str, bool, str]] = []
@@ -2888,7 +2908,7 @@ def integrated_self_test() -> int:
     check("single-python-script", py_files == [PROJECT_ROOT / "Offline Survival.py"], ", ".join(str(p.relative_to(PROJECT_ROOT)) for p in py_files))
     sh_files = sorted(PROJECT_ROOT.rglob("*.sh"))
     check("no-shell-scripts", not sh_files, ", ".join(str(p.relative_to(PROJECT_ROOT)) for p in sh_files))
-    json_files = sorted(PROJECT_ROOT.rglob("*.json"))
+    json_files = _repository_json_files()
     check("single-json-database", json_files == [PROJECT_ROOT / "Offline Survival Database.json"], ", ".join(str(p.relative_to(PROJECT_ROOT)) for p in json_files))
     try:
         script_path = PROJECT_ROOT / "Offline Survival.py"
@@ -3053,7 +3073,7 @@ def integrated_deep_audit() -> int:
     sh_files=sorted(PROJECT_ROOT.rglob("*.sh"))
     if sh_files:
         findings.append("Shell launchers should be integrated into Offline Survival.py: "+", ".join(str(p.relative_to(PROJECT_ROOT)) for p in sh_files))
-    repository_json=sorted(PROJECT_ROOT.rglob("*.json"))
+    repository_json=_repository_json_files()
     if repository_json != [PROJECT_ROOT / "Offline Survival Database.json"]:
         findings.append("Expected exactly one repository JSON file: Offline Survival Database.json")
     stale_docs=[p for p in PROJECT_ROOT.glob("*.md") if p.name.upper().startswith(("VALIDATION","UPGRADE","V3_","V4_","V5_","V6_","V7_","AUDIT"))]
